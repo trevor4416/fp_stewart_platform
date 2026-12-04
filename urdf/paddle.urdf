@@ -1,0 +1,73 @@
+<?xml version="1.0"?>
+
+<robot name="paddle">
+  
+  <!-- *************************************************** -->
+  <!-- ***************** Kinematic Chain ***************** -->
+  <!-- *************************************************** -->
+  <!-- <link name="..."> is really a frame!                -->
+  <!-- <joint name="..." type="fixed">      is a fixed shift.    -->
+  <!-- <joint name="..." type="continuous"> is a revolute joint. -->
+  <!-- <joint name="..." type="prismatic">  is a linear   joint. -->
+  <!-- Note the 'origin' tag in the joints defines the shift and
+       reorientation, i.e. the transform.  For moving joints, this
+       happens before the continuous joint rotates around 'axis'. -->
+
+  <link name="world">
+  </link>
+
+  <!-- Fixed shift: translation and rotation -->
+  <joint name="joint0prime" type="fixed">
+    <parent link="world"/>
+    <child  link="frame0prime"/>
+    <origin xyz="0 0 0.5" rpy="0 0 0"/>
+  </joint>
+
+  <link name="frame0prime">
+  </link>
+
+  <!-- Pure rotation abt X -->
+  <joint name="theta1" type="revolute">
+    <parent link="frame0prime"/>
+    <child  link="frame1"/>
+    <axis   xyz="1 0 0"/>
+    <limit lower="-0.2618" upper="0.2618" effort="1" velocity="1"/>
+  </joint>
+
+  <link name="frame1">
+  </link>
+
+  <!-- Pure rotation abt Y -->
+  <joint name="theta2" type="revolute">
+    <parent link="frame1"/>
+    <child  link="paddle"/>
+    <axis   xyz="0 1 0"/>
+    <limit lower="-0.2618" upper="0.2618" effort="1" velocity="1"/>
+  </joint>
+
+  <link name="paddle">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <box size="2 2 0.1"/>
+      </geometry>
+      <material name="blue"/>
+    </visual>
+  </link>
+
+  <material name="white">    <color rgba="1.00 1.00 1.00 1"/>  </material>
+  <material name="gray">     <color rgba="0.60 0.60 0.60 1"/>  </material>
+  <material name="table">    <color rgba="0.85 0.77 0.77 1"/>  </material>
+  <material name="black">    <color rgba="0.00 0.00 0.00 1"/>  </material>
+
+  <material name="red">      <color rgba="1.00 0.00 0.00 1"/>  </material>
+  <material name="green">    <color rgba="0.00 1.00 0.00 1"/>  </material>
+  <material name="blue">     <color rgba="0.00 0.00 1.00 1"/>  </material>
+
+  <material name="cyan">     <color rgba="0.00 1.00 1.00 1"/>  </material>
+  <material name="magenta">  <color rgba="1.00 0.00 1.00 1"/>  </material>
+  <material name="yellow">   <color rgba="1.00 1.00 0.00 1"/>  </material>
+
+  <material name="orange">   <color rgba="1.00 0.65 0.00 1"/>  </material>
+
+</robot>
