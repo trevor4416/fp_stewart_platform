@@ -143,7 +143,13 @@ class TrajectoryNode(Node):
         self.get_logger().info(f"Publishing {len(self.samples)} samples at {1/self.dt:g} Hz")
 
     def update(self):
-        sample = self.samples[self.index]
+        self.publish_sample(self.samples[self.index])
+        self.index += 1
+        if self.index == len(self.samples):
+            self.timer.cancel()
+            self.future.set_result("Trajectory has ended")
+
+    def publish_sample(self, sample):
         header = Header(stamp=self.get_clock().now().to_msg(), frame_id="base_link")
 
         self.pubjoint.publish(JointState(
@@ -164,16 +170,11 @@ class TrajectoryNode(Node):
         ))
         self.pubcond.publish(Float64(data=sample.condition))
 
-        self.index += 1
-        if self.index == len(self.samples):
-            self.timer.cancel()
-            self.future.set_result("Trajectory has ended")
 
-
-def main(args=None):
+def main(args=None, *, node_type=TrajectoryNode):
     rclpy.init(args=args)
     future = Future()
-    trajectory = TrajectoryNode("trajectory", future)
+    trajectory = node_type("trajectory", future)
     try:
         trajectory.start()
         rclpy.spin_until_future_complete(trajectory, future)

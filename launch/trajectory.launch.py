@@ -1,6 +1,6 @@
 """Launch test trajectory for Stewart platform.
 
-   ros2 launch fp_stewart_platform kin.launch.py
+   ros2 launch fp_stewart_platform trajectory.launch.py
 
 This should start
   1) RVIZ, ready to view the robot
@@ -14,7 +14,8 @@ import os
 from ament_index_python.packages import get_package_share_directory as pkgdir
 
 from launch                            import LaunchDescription
-from launch.actions                    import Shutdown
+from launch.actions                    import DeclareLaunchArgument, Shutdown
+from launch.substitutions              import LaunchConfiguration
 from launch_ros.actions                import Node
 
 
@@ -63,13 +64,18 @@ def generate_launch_description():
     node_trajectory = Node(
         name       = 'trajectory', 
         package    = 'fp_stewart_platform',
-        executable = 'trajectory',
+        executable = LaunchConfiguration('trajectory'),
         output     = 'screen')
 
 
     ######################################################################
     # RETURN THE ELEMENTS IN ONE LIST
     return LaunchDescription([
+        DeclareLaunchArgument(
+            'trajectory', default_value='trajectory',
+            choices=['trajectory', 'euler_trajectory'],
+            description='Select the pose solver or the Euler kinematic simulation.',
+        ),
         # Start the robot_state_publisher, RVIZ, and the trajectory.
         node_robot_state_publisher,
         node_rviz,

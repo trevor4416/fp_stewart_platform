@@ -34,6 +34,7 @@ setup(
     entry_points={
         'console_scripts': [
             'trajectory = fp_stewart_platform.trajectory:main',
+            'euler_trajectory = fp_stewart_platform.euler_trajectory:main',
         ],
     },
 )
