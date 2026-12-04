@@ -14,8 +14,9 @@ import os
 from ament_index_python.packages import get_package_share_directory as pkgdir
 
 from launch                            import LaunchDescription
-from launch.actions                    import DeclareLaunchArgument, Shutdown
-from launch.substitutions              import LaunchConfiguration
+from launch.actions                    import DeclareLaunchArgument, SetLaunchConfiguration, Shutdown
+from launch.conditions                 import IfCondition
+from launch.substitutions              import EqualsSubstitution, LaunchConfiguration
 from launch_ros.actions                import Node
 
 
@@ -29,6 +30,8 @@ def generate_launch_description():
 
     # Locate the RVIZ configuration file.
     rvizcfg = os.path.join(pkgdir('utils'), 'rviz', 'viewurdfplus.rviz')
+    ball_rvizcfg = os.path.join(pkgdir('fp_stewart_platform'), 'rviz', 'ball_bouncing.rviz')
+    trajectory = LaunchConfiguration('trajectory')
 
     # Locate the URDF file.
     urdf = os.path.join(pkgdir('fp_stewart_platform'), 'urdf', 'stewart.urdf')
@@ -57,14 +60,14 @@ def generate_launch_description():
         package    = 'rviz2',
         executable = 'rviz2',
         output     = 'screen',
-        arguments  = ['-d', rvizcfg, '-f', 'base_link'],
+        arguments  = ['-d', LaunchConfiguration('rviz_config', default=rvizcfg), '-f', 'base_link'],
         on_exit    = Shutdown())
     
     # Configure a node for the joint trajectory
     node_trajectory = Node(
         name       = 'trajectory', 
         package    = 'fp_stewart_platform',
-        executable = LaunchConfiguration('trajectory'),
+        executable = trajectory,
         output     = 'screen')
 
 
@@ -73,8 +76,12 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument(
             'trajectory', default_value='trajectory',
-            choices=['trajectory', 'euler_trajectory'],
-            description='Select the pose solver or the Euler kinematic simulation.',
+            choices=['trajectory', 'euler_trajectory', 'ball_bouncing'],
+            description='Select the pose solver, Euler trajectory, or ball bouncing simulation.',
+        ),
+        SetLaunchConfiguration(
+            'rviz_config', ball_rvizcfg,
+            condition=IfCondition(EqualsSubstitution(trajectory, 'ball_bouncing')),
         ),
         # Start the robot_state_publisher, RVIZ, and the trajectory.
         node_robot_state_publisher,

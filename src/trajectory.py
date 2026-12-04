@@ -149,8 +149,10 @@ class TrajectoryNode(Node):
             self.timer.cancel()
             self.future.set_result("Trajectory has ended")
 
-    def publish_sample(self, sample):
-        header = Header(stamp=self.get_clock().now().to_msg(), frame_id="base_link")
+    def publish_sample(self, sample, *, stamp=None):
+        if stamp is None:
+            stamp = self.get_clock().now().to_msg()
+        header = Header(stamp=stamp, frame_id="base_link")
 
         self.pubjoint.publish(JointState(
             header=header,

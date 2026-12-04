@@ -11,6 +11,7 @@ otherfiles = [
     ('share/' + package_name + '/launch', glob('launch/*')),
     ('share/' + package_name + '/urdf',   glob('urdf/*')),
     ('share/' + package_name + '/meshes', glob('meshes/*.stl')),
+    ('share/' + package_name + '/rviz',   glob('rviz/*.rviz')),
 ]
 
 
@@ -35,6 +36,7 @@ setup(
         'console_scripts': [
             'trajectory = fp_stewart_platform.trajectory:main',
             'euler_trajectory = fp_stewart_platform.euler_trajectory:main',
+            'ball_bouncing = fp_stewart_platform.ball_bouncing:main',
         ],
     },
 )

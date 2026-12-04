@@ -7,18 +7,23 @@ from sensor_msgs.msg import JointState
 from utils.TransformHelpers import *
 
 
-class BallTrajectory(Node):
-    def __init__(self):
-        super().__init__("ball_trajectory")
+class BallSimulation:
+    def __init__(
+        self, *, center=(0.0, 0.0), ball_radius=0.1,
+        paddle_size=(2.0, 2.0, 0.1), spawn_height=1.5,
+        spawn_fraction=0.9, epsilon=0.1, spawn_speed_range=None,
+    ):
+        self.center = np.asarray(center, dtype=float)
+        self.spawn_height = spawn_height
+        self.spawn_fraction = spawn_fraction
+        self.spawn_speed_range = spawn_speed_range
 
         # RNG
         self.rng = np.random.default_rng(seed=3)
 
         # URDF params
-        self.ball_radius = 0.1
-        self.paddle_x_size = 2
-        self.paddle_y_size = 2
-        self.paddle_z_size = 0.1
+        self.ball_radius = ball_radius
+        self.paddle_x_size, self.paddle_y_size, self.paddle_z_size = paddle_size
 
         # Control params
         self.Kp = 0.3
@@ -31,59 +36,37 @@ class BallTrajectory(Node):
         self.x_des = 0.0
         self.y_des = 0.0
 
-        # Initial conditions
-        self.x = self.rng.uniform(
-            -0.9 * (self.paddle_x_size / 2), 0.9 * (self.paddle_x_size / 2)
-        )
-        self.y = self.rng.uniform(
-            -0.9 * (self.paddle_y_size / 2), 0.9 * (self.paddle_y_size / 2)
-        )
-        self.z = 1.5
-
-        self.vx = 0.0
-        self.vy = 0.0
-        self.vz = 0.0
-
-        # Physics params
-        self.g = 3
+        self.g = 9.8
         self.restitution = 0.9
         self.dt = 0.001
-        self.t = -self.dt
-        self.now = self.get_clock().now()
         self.ball_in_contact_prev = False
 
-        # Extrapolation params
-        self.T_world_paddle_prev = None
-        self.T_world_paddle_curr = None
-        self.T_time_prev = None
-        self.T_time_curr = None
-        self.T_dt = None
-        self.v_paddle = np.zeros(3)
-        self.w_paddle = np.zeros(3)
-
-        # Success check
-        self.epsilon = 0.1
+        self.epsilon = epsilon
         self.success_time = 3.0
         self.success_timer = 0.0
         self.success_display_time = 2.0
         self.success_display_timer = 0.0
         self.successful = False
+        self.reset_ball()
 
-        # Publish ball position & joint angles
-        self.ball_publisher = self.create_publisher(Marker, "/ball", 10)
-        self.joint_publisher = self.create_publisher(JointState, "/joint_states", 10)
+    def reset_ball(self):
+        half_width = self.spawn_fraction * np.array([self.paddle_x_size, self.paddle_y_size]) / 2
+        self.x, self.y = self.center + self.rng.uniform(-half_width, half_width)
+        self.z = self.spawn_height
+        self.vx = self.vy = self.vz = 0.0
+        if self.spawn_speed_range is not None:
+            speed = self.rng.uniform(*self.spawn_speed_range)
+            heading = self.rng.uniform(0.0, 2 * np.pi)
+            self.vx = speed * np.cos(heading)
+            self.vy = speed * np.sin(heading)
+        self.ball_in_contact_prev = False
+        self.success_timer = self.success_display_timer = 0.0
+        self.successful = False
 
-        # Get robot pose
-        self.tf_buffer = Buffer()
-        self.tf_listener = TransformListener(self.tf_buffer, self)
-
-        # Repeatedly run update function
-        self.timer = self.create_timer(self.dt, self.update)
-
-    def move_paddle(self):
+    def paddle_command(self):
         # Assume robot detects the ball location with some sensor noise
-        x_noised = self.x + self.rng.normal(loc=0.0, scale=0.1)
-        y_noised = self.y + self.rng.normal(loc=0.0, scale=0.1)
+        x_noised = self.x - self.center[0] + self.rng.normal(loc=0.0, scale=0.1)
+        y_noised = self.y - self.center[1] + self.rng.normal(loc=0.0, scale=0.1)
 
         vx_noised = self.vx + self.rng.normal(loc=0.0, scale=0.1)
         vy_noised = self.vy + self.rng.normal(loc=0.0, scale=0.1)
@@ -102,12 +85,7 @@ class BallTrajectory(Node):
         theta2_dot = self.Kp_theta * (theta2_des - self.theta2)
         self.theta2 += theta2_dot * self.dt
 
-        joint_state = JointState()
-        joint_state.header.stamp = self.now.to_msg()
-        joint_state.header.frame_id = "world"
-        joint_state.name = ["theta1", "theta2"]
-        joint_state.position = [self.theta1, self.theta2]
-        self.joint_publisher.publish(joint_state)
+        return self.theta1, self.theta2
 
     def move_ball(self):
         # Update velocity
@@ -118,19 +96,96 @@ class BallTrajectory(Node):
         self.y += self.vy * self.dt
         self.z += self.vz * self.dt
 
-        # Reset if ball hits ground
+    def check_ground(self):
         if self.z < self.ball_radius:
-            self.x = self.rng.uniform(
-                -0.9 * (self.paddle_x_size / 2), 0.9 * (self.paddle_x_size / 2)
-            )
-            self.y = self.rng.uniform(
-                -0.9 * (self.paddle_y_size / 2), 0.9 * (self.paddle_y_size / 2)
-            )
-            self.z = 1.5
+            self.reset_ball()
 
-            self.vx = 0.0
-            self.vy = 0.0
-            self.vz = 0.0
+    def check_success(self):
+        if not self.successful:
+            dist = np.hypot(self.x - self.center[0], self.y - self.center[1])
+            if dist < self.epsilon:
+                self.success_timer += self.dt
+            else:
+                self.success_timer = 0.0
+
+            if self.success_timer > self.success_time:
+                self.successful = True
+
+        else:
+            self.success_display_timer += self.dt
+
+            if self.success_display_timer > self.success_display_time:
+                self.reset_ball()
+
+    def marker(self, stamp, frame_id):
+
+        marker = Marker()
+
+        marker.header.frame_id = frame_id
+        marker.header.stamp = stamp
+
+        marker.ns = "ball"
+        marker.id = 0
+
+        marker.type = Marker.SPHERE
+        marker.action = Marker.ADD
+
+        # Ball position
+        marker.pose.position.x = self.x
+        marker.pose.position.y = self.y
+        marker.pose.position.z = self.z
+        marker.pose.orientation.w = 1.0
+
+        # Ball diameter
+        marker.scale.x = 2 * self.ball_radius
+        marker.scale.y = 2 * self.ball_radius
+        marker.scale.z = 2 * self.ball_radius
+
+        # Ball color
+        dist = np.hypot(self.x - self.center[0], self.y - self.center[1])
+        if self.successful:  # Green if successful
+            marker.color.r = 0.0
+            marker.color.g = 1.0
+        elif (
+            dist < self.epsilon
+        ):  # Yellow if currently in goal position, but not yet successful
+            marker.color.r = 1.0
+            marker.color.g = 1.0
+        else:  # Red if not near goal position
+            marker.color.r = 1.0
+            marker.color.g = 0.0
+        marker.color.b = 0.0
+        marker.color.a = 1.0
+
+        return marker
+
+class BallTrajectory(Node, BallSimulation):
+    def __init__(self):
+        Node.__init__(self, "ball_trajectory")
+        BallSimulation.__init__(self)
+        self.t = -self.dt
+        self.now = self.get_clock().now()
+        self.T_world_paddle_prev = None
+        self.T_world_paddle_curr = None
+        self.T_time_prev = None
+        self.T_time_curr = None
+        self.T_dt = None
+        self.v_paddle = np.zeros(3)
+        self.w_paddle = np.zeros(3)
+        self.ball_publisher = self.create_publisher(Marker, "/ball", 10)
+        self.joint_publisher = self.create_publisher(JointState, "/joint_states", 10)
+        self.tf_buffer = Buffer()
+        self.tf_listener = TransformListener(self.tf_buffer, self)
+        self.timer = self.create_timer(self.dt, self.update)
+
+    def move_paddle(self):
+        self.paddle_command()
+        joint_state = JointState()
+        joint_state.header.stamp = self.now.to_msg()
+        joint_state.header.frame_id = "world"
+        joint_state.name = ["theta1", "theta2"]
+        joint_state.position = [self.theta1, self.theta2]
+        self.joint_publisher.publish(joint_state)
 
     def check_paddle_collision(self):
 
@@ -239,79 +294,6 @@ class BallTrajectory(Node):
             v_ball = v_ball - (1 + self.restitution) * (v_perp - u_perp)
             self.vx, self.vy, self.vz = v_ball
 
-    def check_success(self):
-        if not self.successful:
-            dist = np.sqrt(self.x**2 + self.y**2)
-            if dist < self.epsilon:
-                self.success_timer += self.dt
-            else:
-                self.success_timer = 0.0
-
-            if self.success_timer > self.success_time:
-                self.successful = True
-
-        else:
-            self.success_display_timer += self.dt
-
-            if self.success_display_timer > self.success_display_time:
-                self.successful = False
-                self.success_timer = 0.0
-                self.success_display_timer = 0.0
-
-                self.x = self.rng.uniform(
-                    -0.9 * (self.paddle_x_size / 2), 0.9 * (self.paddle_x_size / 2)
-                )
-                self.y = self.rng.uniform(
-                    -0.9 * (self.paddle_y_size / 2), 0.9 * (self.paddle_y_size / 2)
-                )
-                self.z = 1.5
-
-                self.vx = 0.0
-                self.vy = 0.0
-                self.vz = 0.0
-
-    def publish_ball(self):
-
-        marker = Marker()
-
-        marker.header.frame_id = "world"
-        marker.header.stamp = self.now.to_msg()
-
-        marker.ns = "ball"
-        marker.id = 0
-
-        marker.type = Marker.SPHERE
-        marker.action = Marker.ADD
-
-        # Ball position
-        marker.pose.position.x = self.x
-        marker.pose.position.y = self.y
-        marker.pose.position.z = self.z
-        marker.pose.orientation.w = 1.0
-
-        # Ball diameter
-        marker.scale.x = 0.2
-        marker.scale.y = 0.2
-        marker.scale.z = 0.2
-
-        # Ball color
-        dist = np.sqrt(self.x**2 + self.y**2)
-        if self.successful:  # Green if successful
-            marker.color.r = 0.0
-            marker.color.g = 1.0
-        elif (
-            dist < self.epsilon
-        ):  # Yellow if currently in goal position, but not yet successful
-            marker.color.r = 1.0
-            marker.color.g = 1.0
-        else:  # Red if not near goal position
-            marker.color.r = 1.0
-            marker.color.g = 0.0
-        marker.color.b = 0.0
-        marker.color.a = 1.0
-
-        self.ball_publisher.publish(marker)
-
     def update(self):
         self.t = self.t + self.dt
         self.now = self.now + rclpy.time.Duration(seconds=self.dt)
@@ -321,6 +303,7 @@ class BallTrajectory(Node):
 
         # Update ball position
         self.move_ball()
+        self.check_ground()
 
         # Check if ball hit paddle
         self.check_paddle_collision()
@@ -329,7 +312,7 @@ class BallTrajectory(Node):
         self.check_success()
 
         # Publish ball position
-        self.publish_ball()
+        self.ball_publisher.publish(self.marker(self.now.to_msg(), "world"))
 
 
 def main(args=None):

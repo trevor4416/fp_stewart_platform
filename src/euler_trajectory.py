@@ -58,7 +58,7 @@ class EulerSimulation:
 
         sliders = (model.slider_lower + model.slider_upper) / 2
         self.center, angles = model.fkin(sliders)
-        first_pose, _ = desired_motion(0.0, duration, self.center)
+        first_pose = self.initial_pose()
         self.vertical = first_pose[:3, 2].copy()
         self.tilt_axes = first_pose[:3, :2].T.copy()
         sliders, angles = model.ikin(first_pose, sliders, angles)
@@ -121,9 +121,10 @@ class EulerSimulation:
             return actual_R @ axis
         return actual_R @ (axis * (np.arctan2(sine, cosine) / sine))
 
-    def step(self):
-        """Return the current ROS sample and advance by one Euler step."""
-        top, J_top, closure_error, J_close = self.closure_kinematics(self.q)
+    def initial_pose(self):
+        return desired_motion(0.0, self.period, self.center)[0]
+
+    def platform_tasks(self, top, J_top):
         desired, desired_twist = desired_motion(self.t, self.period, self.center)
         position_error = desired[:3, 3] - top[:3, 3]
         actual_R, desired_R = top[:3, :3], desired[:3, :3]
@@ -133,43 +134,40 @@ class EulerSimulation:
         tilt_command = self.tilt_axes @ (tilt_feedforward + self.tracking_gain * tilt_error)
         position_command = desired_twist[:3] + self.tracking_gain * position_error
 
-        # One SVD gives both the primary correction and its exact null space.
-        closure_scale = np.tile(self.task_scale, 5)
-        J_primary = closure_scale[:, None] * J_close * self.joint_scale
-        U, singular_values, Vt = np.linalg.svd(J_primary, full_matrices=True)
-        rank = singular_values.size
-        if singular_values[-1] <= 1e-9 * singular_values[0]:
-            raise ValueError("Loop-closure Jacobian lost rank")
-        closure_command = -self.closure_gain * closure_scale * closure_error.ravel()
-        primary_rate = Vt[:rank].T @ ((U.T @ closure_command) / singular_values)
-        Z = Vt[rank:].T
-
-        # Tilt uses two of the six directions left after closure. Its
-        # minimum-norm solution leaves four directions for position.
-        J_tilt = (self.tilt_axes @ J_top[3:]) * self.joint_scale
-        U, tilt_values, Vt = np.linalg.svd(J_tilt @ Z, full_matrices=True)
-        if tilt_values[-1] <= 1e-9 * tilt_values[0]:
-            raise ValueError("Platform tilt Jacobian lost rank")
-        tilt_target = tilt_command - J_tilt @ primary_rate
-        tilt_rate = Vt[:2].T @ ((U.T @ tilt_target) / tilt_values)
-        rate_after_tilt = primary_rate + Z @ tilt_rate
-        Z_after_tilt = Z @ Vt[2:].T
-
-        J_position = J_top[:3] * self.joint_scale
-        position_target = position_command - J_position @ rate_after_tilt
-        position_rate, _, position_rank, position_values = np.linalg.lstsq(
-            J_position @ Z_after_tilt, position_target, rcond=1e-9,
-        )
-        if position_rank < 3:
-            raise ValueError("Platform position Jacobian lost rank")
-        qdot = self.joint_scale * (rate_after_tilt + Z_after_tilt @ position_rate)
-
-        # Show the desired tilt at the current heading in the reference TF.
         desired[:3, :3] = Rotation.from_rotvec(tilt_error).as_matrix() @ actual_R
-        sample = Sample(
-            desired, top, J_top @ qdot, self.q, qdot,
-            float(max(tilt_values[0] / tilt_values[-1], position_values[0] / position_values[-1])),
+        return desired, position_error, tilt_error, (
+            ("Platform tilt", self.tilt_axes @ J_top[3:], tilt_command),
+            ("Platform position", J_top[:3], position_command),
         )
+
+    def step(self):
+        """Return the current ROS sample and advance by one Euler step."""
+        top, J_top, closure_error, J_close = self.closure_kinematics(self.q)
+        desired, position_error, tilt_error, tasks = self.platform_tasks(top, J_top)
+        closure_scale = np.tile(self.task_scale, 5)
+        closure_task = (
+            "Loop closure",
+            closure_scale[:, None] * J_close,
+            -self.closure_gain * closure_scale * closure_error.ravel(),
+        )
+        rate = np.zeros(self.q.size)
+        null = np.eye(self.q.size)
+        condition = 1.0
+        for name, jacobian, command in (closure_task, *tasks):
+            scaled = jacobian * self.joint_scale
+            U, values, Vt = np.linalg.svd(scaled @ null, full_matrices=True)
+            rank = jacobian.shape[0]
+            if values.size < rank or values[-1] <= 1e-9 * values[0]:
+                raise ValueError(f"{name} Jacobian lost rank")
+            residual = command - scaled @ rate
+            correction = Vt[:rank].T @ ((U.T @ residual) / values)
+            rate += null @ correction
+            null = null @ Vt[rank:].T
+            if name != "Loop closure":
+                condition = max(condition, values[0] / values[-1])
+
+        qdot = self.joint_scale * rate
+        sample = Sample(desired, top, J_top @ qdot, self.q, qdot, float(condition))
         closure = np.linalg.norm(closure_error.reshape(5, 2, 3), axis=2).max(axis=0)
         self.max_closure_error = np.maximum(self.max_closure_error, closure)
         tracking = [np.linalg.norm(position_error), np.linalg.norm(tilt_error)]
